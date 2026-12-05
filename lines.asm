@@ -42,31 +42,63 @@
   section .note.GNU-stack noalloc noexec nowrite progbits
 %endif
 
+; struct line layout, from driver.c
+%define LINE_OFFSET 0           ; int offset: distance from buf to line start
+%define LINE_LEN    4           ; int length: excludes the '\n'
+%define LINE_SIZE   8           ; sizeof(struct line)
+
 segment .text
         global  _index_lines
 
 _index_lines:
-        enter   0,0
-        pusha
+        enter   4,0             ; one local: [ebp-4] holds the return count
+        pusha                   ; pusha/popa preserve ebx, esi, edi for us
 
-        ;
-        ; TODO: build the index.
-        ;
-        ; Walk buf looking for newline bytes (0x0A). Each newline closes
-        ; the line that ended before it. The tricky cases:
-        ;
-        ;   * If the file does not end with a newline, the bytes after the
-        ;     last newline still form a line. The last entry has no
-        ;     newline and must still be indexed.
-        ;   * An empty file produces zero lines, not one empty line.
-        ;
-        ; Watch the max capacity too. out holds max entries. A file of len
-        ; bytes has at most len lines, when every byte is a newline, so the
-        ; caller's max is always big enough. The routine must still stop
-        ; writing at max.
-        ;
+        cld                     ; scasb must advance upward
+        mov     edi, [ebp+8]    ; edi = scan pointer, starts at buf
+        mov     ecx, [ebp+12]   ; ecx = bytes remaining
+        mov     edx, [ebp+16]   ; edx = next struct line slot in out
+        xor     ebx, ebx        ; ebx = number of lines written
 
+.next_line:
+        ; Signed jumps on purpose: a zero or negative count means stop.
+        test    ecx, ecx
+        jle     .done           ; no bytes left: an empty file, or the
+                                ; buffer ended right after a '\n', so no
+                                ; extra empty line is added
+        cmp     ebx, [ebp+20]
+        jge     .done           ; out is full: never write past max
+                                ; (max == 0 also lands here)
+
+        mov     esi, edi        ; esi = pointer to the start of this line
+        mov     al, 10          ; '\n'
+        repne scasb             ; scan forward until '\n' or ecx hits 0
+        jne     .no_newline     ; ZF=0: ran out of bytes with no '\n'
+
+        mov     eax, edi        ; found it: edi is one past the '\n'
+        sub     eax, esi
+        dec     eax             ; length excludes the '\n'
+        jmp     .store
+
+.no_newline:
+        ; Last line with no trailing newline. edi is at the end of buf,
+        ; and the bytes from esi up to there are still a line.
+        mov     eax, edi
+        sub     eax, esi
+
+.store:
+        mov     [edx + LINE_LEN], eax   ; length first, which frees eax
+        mov     eax, esi
+        sub     eax, [ebp+8]            ; pointer -> offset from buf
+        mov     [edx + LINE_OFFSET], eax
+        add     edx, LINE_SIZE
+        inc     ebx
+        jmp     .next_line
+
+.done:
+        mov     [ebp-4], ebx    ; popa will overwrite eax, so park the
+                                ; count in the local
         popa
-        mov     eax, 0
+        mov     eax, [ebp-4]    ; return the count
         leave
         ret
