@@ -64,26 +64,132 @@ segment .text
         global  _line_matches
 
 _line_matches:
-        enter   0,0
-        pusha
+        enter   4,0             ; one local: [ebp-4] holds the result
+        pusha                   ; pusha/popa preserve ebx, esi, edi for us
 
-        ;
-        ; TODO: search.
-        ;
-        ; The loop the manual describes:
-        ;
-        ;   for start = 0 to linelen - patlen:
-        ;       compare patlen bytes at line+start against pat
-        ;       if equal: check word boundaries if whole
-        ;                 return 1 if they pass
-        ;   return 0
-        ;
-        ; The fast path (fold == 0) uses repe cmpsb. The folding path
-        ; compares a byte at a time, folding both sides in a register.
-        ; Both need cld first.
-        ;
+        cld                     ; cmpsb must advance upward
 
+        mov     dword [ebp-4], 0        ; no match until proven otherwise
+
+        ; limit = linelen - patlen, signed. A negative limit (pattern
+        ; longer than the line) makes the scan never run.
+        mov     ebx, [ebp+12]           ; ebx = linelen
+        sub     ebx, [ebp+20]           ; ebx = linelen - patlen
+        xor     edx, edx                ; edx = start, the match offset
+
+.search:
+        ; Signed jump: stop once start > limit. For patlen == 0 the
+        ; limit is linelen, so the empty pattern gets positions
+        ; 0..linelen, one past the last byte, as grep does.
+        cmp     edx, ebx
+        jg      .done
+
+        mov     ecx, [ebp+20]   ; ecx = patlen
+        mov     esi, [ebp+16]   ; esi = pat
+        mov     eax, [ebp+8]    ; eax = line
+        lea     edi, [eax+edx]  ; edi = line + start
+
+        cmp     dword [ebp+24], 0
+        jne     .fold_path
+
+        ; Exact path. test sets ZF when ecx is zero; repe cmpsb with
+        ; ecx = 0 executes nothing and leaves the flags alone, so
+        ; without it je would read whatever ZF held before.
+        test    ecx, ecx
+        repe cmpsb
+        je      .maybe_whole
+        jmp     .next
+
+.fold_path:
+        ; Folding path. cmpsb compares raw bytes, so fold both sides in
+        ; registers, one byte at a time. The loop is bottom-tested and
+        ; would compare one byte past a zero count, hence the guard.
+        test    ecx, ecx
+        jz      .maybe_whole    ; matched, nothing to fold
+
+.fold_loop:
+        mov     al, [esi]       ; pattern byte
+        cmp     al, 'A'
+        jb      .fold_pat_done
+        cmp     al, 'Z'
+        ja      .fold_pat_done
+        add     al, 32          ; 'a' - 'A'
+.fold_pat_done:
+        mov     ah, [edi]       ; line byte
+        cmp     ah, 'A'
+        jb      .fold_line_done
+        cmp     ah, 'Z'
+        ja      .fold_line_done
+        add     ah, 32
+.fold_line_done:
+        cmp     al, ah
+        jne     .next
+        inc     esi
+        inc     edi
+        dec     ecx
+        jnz     .fold_loop
+        ; all patlen bytes matched, folded
+
+.maybe_whole:
+        cmp     dword [ebp+28], 0
+        je      .matched
+
+        ; The byte before the match must be non-word or absent. A word
+        ; character here rejects only this position; keep scanning.
+        test    edx, edx
+        jz      .before_ok      
+        mov     eax, [ebp+8]
+        mov     al, [eax+edx-1] ; line[start - 1]
+        call    is_word
+        jz      .next
+
+.before_ok:
+        ; The byte after the match must be non-word or absent.
+        mov     eax, edx
+        add     eax, [ebp+20]   ; eax = start + patlen
+        cmp     eax, [ebp+12]
+        je      .matched        ; the match ends exactly at linelen
+        mov     ecx, [ebp+8]
+        mov     al, [ecx+eax]   ; line[start + patlen]
+        call    is_word
+        jz      .next
+        ; both sides are boundaries: a whole word
+
+.matched:
+        mov     dword [ebp-4], 1
+
+.done:
         popa
-        mov     eax, 0
-        leave
+        mov     eax, [ebp-4]    ; popa restores eax, so the result is
+        leave                   ; parked in the local while the search runs
+        ret
+
+.next:
+        inc     edx
+        jmp     .search
+
+;
+; is_word - al holds a byte. Returns ZF = 1 when the byte is a word
+; character (A-Z, a-z, 0-9, _), ZF = 0 otherwise. 
+;
+is_word:
+        cmp     al, '0'
+        jb      .not_word
+        cmp     al, '9'
+        jbe     .word
+        cmp     al, 'A'
+        jb      .not_word
+        cmp     al, 'Z'
+        jbe     .word
+        cmp     al, '_'
+        je      .word
+        cmp     al, 'a'
+        jb      .not_word
+        cmp     al, 'z'
+        jbe     .word
+.not_word:
+        or      al, 1           ; 1 is never 0, so ZF = 0
+        ret
+.word:
+        xor     eax, eax        ; ZF = 1
         ret
