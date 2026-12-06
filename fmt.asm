@@ -60,18 +60,40 @@ segment .text
         global  _int_to_dec
 
 _int_to_dec:
-        enter   0,0
+        ; Reserve one local for the digit count, and save the working registers.
+        enter   4,0
         pusha
 
-        ;
-        ; TODO: convert.
-        ;
-        ; The loop above is the manual's. Your job is to make it write
-        ; into out (which is [ebp+12]) and return the digit count in eax.
-        ; The pop loop writes one byte per digit to out[0..count-1].
-        ;
+        ; Load the input value and output buffer; decimal conversion uses base 10.
+        mov     eax, [ebp+8]
+        mov     edi, [ebp+12]
+        mov     ebx, 10
+        xor     ecx, ecx
 
+digit_loop:
+        ; Divide the remaining value by ten; edx receives the remainder.
+        mov     edx, 0
+        div     ebx
+        ; Convert this digit to ASCII and push it for later reversal.
+        add     dl, '0'
+        push    edx
+        inc     ecx
+        ; Repeat until the quotient is zero. This also handles input zero.
+        cmp     eax, 0
+        jne     digit_loop
+
+        ; Save the number of digits before ecx is used as the pop-loop counter.
+        mov     [ebp-4], ecx
+pop_loop:
+        ; Popping reverses the remainders into most-significant-first order.
+        pop     edx
+        mov     [edi], dl
+        inc     edi
+        dec     ecx
+        jne     pop_loop
+
+        ; Restore saved registers and return the digit count without a terminator.
         popa
-        mov     eax, 0
+        mov     eax, [ebp-4]
         leave
         ret
