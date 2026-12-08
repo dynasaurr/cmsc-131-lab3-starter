@@ -171,10 +171,10 @@ who owns it.
 
 | Week | Goal | Owner |
 |---|---|---|
-| 1 | | |
-| 2 | | |
-| 3 | | |
-| 4 | Defense | |
+| 1 | `args.asm`, `fmt.asm` | Francis Nikolai Arceo |
+| 2 | `lines.asm` | Nicole Ashley Dy |
+| 3 | `match.asm` | Dan Guevara |
+| 4 | Defense (`lines.asm`) | Nicole Ashley Dy |
 
 ## Subsystem Ownership
 
@@ -201,8 +201,6 @@ did about it.
   numbers. A negative input would print as a large unsigned value. The
   driver only ever passes line numbers and counts, which are never negative,
   so the group left it as is.
-- [Add anything else `make check` still fails on, with what causes it and
-  what the group is doing about it. If nothing fails, delete this line.]
 
 ### Quirks
 
